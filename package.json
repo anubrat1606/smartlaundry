@@ -1,0 +1,21 @@
+{
+  "name": "smart-laundry",
+  "version": "1.0.0",
+  "description": "University Hostel Smart Laundry Management System",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:backend\"",
+    "dev:frontend": "cd frontend && PORT=3000 npm run dev",
+    "dev:backend": "cd backend && PORT=5050 npm run dev",
+    "build": "npm run build:frontend && npm run build:backend",
+    "build:frontend": "cd frontend && npm run build",
+    "build:backend": "cd backend && npm run build",
+    "start": "cd backend && npm start",
+    "postinstall": "cd frontend && npm install && cd ../backend && npm install"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "dependencies": {
+    "firebase": "^12.8.0"
+  }
+}

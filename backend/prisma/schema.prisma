@@ -1,0 +1,145 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  phone     String   @unique
+  sapId     String?  @unique
+  rollNo    String?  @unique
+  bedNumber String?
+  name      String?
+  role      UserRole @default(STUDENT)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders    Order[]
+  otps      OTP[]
+}
+
+model OTP {
+  id        String   @id @default(uuid())
+  phone     String
+  code      String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String?
+
+  @@index([phone])
+}
+
+model Order {
+  id                   String         @id @default(uuid())
+  orderId              String         @unique
+  userId               String
+  user                 User           @relation(fields: [userId], references: [id])
+  isPriority           Boolean        @default(false)
+  status               OrderStatus    @default(RECEIVED)
+  paymentStatus        PaymentStatus  @default(PENDING)
+  paymentMethod        PaymentMethod?
+  totalCost            Int
+  qrCodeData           String?
+  estimatedCompletion  DateTime
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  items                OrderItem[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model Pricing {
+  id              String   @id @default(uuid())
+  wash            Int      @default(8)
+  iron            Int      @default(7)
+  washIron        Int      @default(15)
+  dryCleanSmall   Int      @default(50)
+  dryCleanLarge   Int      @default(100)
+  priorityExtra   Int      @default(20)
+  estimatedHours  Int      @default(24)
+  updatedAt       DateTime @updatedAt
+}
+
+model Staff {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  phone     String
+  password  String
+  role      StaffRole @default(STAFF)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model NotificationLog {
+  id        String   @id @default(uuid())
+  orderId   String
+  phone     String
+  message   String
+  status    String
+  sentAt    DateTime @default(now())
+}
+
+enum UserRole {
+  STUDENT
+  STAFF
+  ADMIN
+}
+
+enum StaffRole {
+  STAFF
+  ADMIN
+}
+
+enum ServiceType {
+  WASH
+  IRON
+  WASH_IRON
+  DRY_CLEAN_SMALL
+  DRY_CLEAN_LARGE
+}
+
+enum OrderStatus {
+  RECEIVED
+  WASHING
+  IRONING
+  READY
+  COLLECTED
+}
+
+enum PaymentStatus {
+  PENDING
+  QR_GENERATED
+  CASH_PAID
+  ONLINE_PAID
+  COMPLETED
+}
+
+enum PaymentMethod {
+  CASH
+  ONLINE
+}
+
+model OrderItem {
+  id          String      @id @default(uuid())
+  orderId     String
+  order       Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  serviceType ServiceType
+  quantity    Int
+  unitPrice   Int
+  subtotal    Int
+  createdAt   DateTime    @default(now())
+
+  @@index([orderId])
+}
