@@ -19,6 +19,7 @@ async function main() {
       role: 'ADMIN',
     },
   });
+  console.log('Admin created:', admin.email);
 
   // Create staff member
   const staffPassword = await bcrypt.hash('staff123', 10);
@@ -33,6 +34,7 @@ async function main() {
       role: 'STAFF',
     },
   });
+  console.log('Staff created:', staff.email);
 
   // Create pricing
   const pricing = await prisma.pricing.upsert({
@@ -49,96 +51,88 @@ async function main() {
       estimatedHours: 24,
     },
   });
+  console.log('Pricing created');
 
-  // Create demo student users
-  const student1 = await prisma.user.upsert({
+  // Create default merchant settings
+  await prisma.systemSettings.upsert({
+    where: { key: 'MERCHANT_UPI_ID' },
+    update: {},
+    create: { key: 'MERCHANT_UPI_ID', value: 'smartlaundry@upi' },
+  });
+  await prisma.systemSettings.upsert({
+    where: { key: 'MERCHANT_NAME' },
+    update: {},
+    create: { key: 'MERCHANT_NAME', value: 'Smart Laundry' },
+  });
+  console.log('System settings created');
+
+  // Create laundry hours
+  const defaultHours = [
+    { dayOfWeek: 0, openTime: '09:00', closeTime: '18:00', isClosed: true }, // Sunday
+    { dayOfWeek: 1, openTime: '08:00', closeTime: '20:00', isClosed: false }, // Monday
+    { dayOfWeek: 2, openTime: '08:00', closeTime: '20:00', isClosed: false }, // Tuesday
+    { dayOfWeek: 3, openTime: '08:00', closeTime: '20:00', isClosed: false }, // Wednesday
+    { dayOfWeek: 4, openTime: '08:00', closeTime: '20:00', isClosed: false }, // Thursday
+    { dayOfWeek: 5, openTime: '08:00', closeTime: '20:00', isClosed: false }, // Friday
+    { dayOfWeek: 6, openTime: '09:00', closeTime: '17:00', isClosed: false }, // Saturday
+  ];
+
+  for (const hours of defaultHours) {
+    await prisma.laundryHours.upsert({
+      where: { dayOfWeek: hours.dayOfWeek },
+      update: {},
+      create: hours,
+    });
+  }
+  console.log('Laundry hours created');
+
+  // Create demo student
+  const student = await prisma.user.upsert({
     where: { phone: '+919876543212' },
     update: {},
     create: {
       phone: '+919876543212',
       sapId: 'SAP001',
+      rollNo: 'ROLL001',
+      bedNumber: '101A',
       name: 'Rahul Sharma',
+      upiId: 'rahul@upi',
       role: 'STUDENT',
     },
   });
+  console.log('Demo student created:', student.phone);
 
-  const student2 = await prisma.user.upsert({
-    where: { phone: '+919876543213' },
-    update: {},
-    create: {
-      phone: '+919876543213',
-      sapId: 'SAP002',
-      name: 'Priya Patel',
-      role: 'STUDENT',
-    },
+  // Create a demo order with items
+  const existingOrder = await prisma.order.findUnique({
+    where: { orderId: 'LND001' },
   });
 
-  // Create demo orders
-  const now = new Date();
-  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  const twoDaysAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
-
-  await prisma.order.createMany({
-    data: [
-      {
+  if (!existingOrder) {
+    const order = await prisma.order.create({
+      data: {
         orderId: 'LND001',
-        userId: student1.id,
-        hostel: 'Hostel A',
-        roomNumber: '101',
-        clothesCount: 5,
-        serviceType: 'WASH_IRON',
-        isPriority: false,
-        status: 'READY',
-        totalCost: 75,
-        estimatedCompletion: yesterday,
-        createdAt: twoDaysAgo,
-      },
-      {
-        orderId: 'LND002',
-        userId: student1.id,
-        hostel: 'Hostel A',
-        roomNumber: '101',
-        clothesCount: 3,
-        serviceType: 'WASH',
-        isPriority: true,
-        status: 'WASHING',
-        totalCost: 44,
-        estimatedCompletion: now,
-        createdAt: yesterday,
-      },
-      {
-        orderId: 'LND003',
-        userId: student2.id,
-        hostel: 'Hostel B',
-        roomNumber: '205',
-        clothesCount: 2,
-        serviceType: 'DRY_CLEAN_SMALL',
+        userId: student.id,
         isPriority: false,
         status: 'RECEIVED',
-        totalCost: 100,
-        estimatedCompletion: now,
-        createdAt: now,
+        paymentStatus: 'PENDING',
+        totalCost: 46,
+        estimatedCompletion: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        items: {
+          create: [
+            { serviceType: 'WASH', quantity: 2, unitPrice: 8, subtotal: 16 },
+            { serviceType: 'IRON', quantity: 2, unitPrice: 7, subtotal: 14 },
+            { serviceType: 'WASH_IRON', quantity: 1, unitPrice: 15, subtotal: 15 },
+          ],
+        },
       },
-      {
-        orderId: 'LND004',
-        userId: student2.id,
-        hostel: 'Hostel B',
-        roomNumber: '205',
-        clothesCount: 10,
-        serviceType: 'WASH_IRON',
-        isPriority: false,
-        status: 'COLLECTED',
-        totalCost: 150,
-        estimatedCompletion: twoDaysAgo,
-        createdAt: twoDaysAgo,
-      },
-    ],
-  });
+    });
+    console.log('Demo order created:', order.orderId);
+  }
 
-  console.log('Seed completed successfully!');
+  console.log('\\n=== Seed completed successfully! ===');
   console.log('Admin credentials: admin@laundry.com / admin123');
   console.log('Staff credentials: staff@laundry.com / staff123');
-  console.log('Demo student phone: +919876543212 (OTP: 123456)');
+  console.log('Demo student phone: +919876543212');
 }
 
 main()

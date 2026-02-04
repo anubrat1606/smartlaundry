@@ -24,6 +24,26 @@ function generateUPIQRCode(amount: number, orderId: string): string {
   return `upi://pay?pa=${upiId}&pn=${encodeURIComponent(merchantName)}&am=${amount}&cu=INR&tn=${encodeURIComponent(`Payment for Order ${orderId}`)}`;
 }
 
+// Helper function to check if laundry is currently open
+async function isLaundryOpen(): Promise<boolean> {
+  const now = new Date();
+  const dayOfWeek = now.getDay(); // 0 = Sunday, 6 = Saturday
+  const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  const hours = await prisma.laundryHours.findUnique({
+    where: { dayOfWeek },
+  });
+
+  // If no hours configured for this day, assume open (default behavior)
+  if (!hours) return true;
+
+  // If marked as closed, return false
+  if (hours.isClosed) return false;
+
+  // Check if current time is within open hours
+  return currentTime >= hours.openTime && currentTime < hours.closeTime;
+}
+
 router.post('/', authenticate, async (req: AuthRequest, res) => {
   try {
     const data = createOrderSchema.parse(req.body);
@@ -74,12 +94,16 @@ router.post('/', authenticate, async (req: AuthRequest, res) => {
     const orderCount = await prisma.order.count();
     const orderId = `LND${String(orderCount + 1).padStart(3, '0')}`;
 
+    // All orders start as PENDING_ACCEPTANCE - staff must accept before processing
+    const initialStatus = 'PENDING_ACCEPTANCE';
+
     // Create order with items
     const order = await prisma.order.create({
       data: {
         orderId,
         userId,
         isPriority: data.isPriority || false,
+        status: initialStatus,
         totalCost,
         estimatedCompletion,
         items: {
@@ -136,7 +160,25 @@ router.get('/staff', authenticate, async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Unauthorized' });
     }
 
+    // Support date filtering via query param ?date=YYYY-MM-DD
+    const dateParam = req.query.date as string | undefined;
+    let dateFilter = {};
+
+    if (dateParam) {
+      const filterDate = new Date(dateParam);
+      const nextDay = new Date(filterDate);
+      nextDay.setDate(nextDay.getDate() + 1);
+
+      dateFilter = {
+        createdAt: {
+          gte: filterDate,
+          lt: nextDay,
+        },
+      };
+    }
+
     const orders = await prisma.order.findMany({
+      where: dateFilter,
       orderBy: { createdAt: 'desc' },
       include: {
         items: true,
@@ -181,12 +223,8 @@ router.patch('/:id/status', authenticate, async (req: AuthRequest, res) => {
     // Update order status
     const updateData: any = { status };
 
-    // If status is READY, generate QR code and update payment status
-    if (status === 'READY') {
-      const qrCodeData = generateUPIQRCode(order.totalCost, order.orderId);
-      updateData.qrCodeData = qrCodeData;
-      updateData.paymentStatus = 'QR_GENERATED';
-    }
+    // If status is READY, just update - no more QR generation needed
+    // Payment will be initiated by student through direct payment flow
 
     const updatedOrder = await prisma.order.update({
       where: { id: orderId },
@@ -258,6 +296,221 @@ router.patch('/:id/payment', authenticate, async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('Payment update error:', error);
     res.status(500).json({ error: 'Failed to update payment status' });
+  }
+});
+
+// Get laundry status (open/closed) - public endpoint
+router.get('/laundry-status', async (req, res) => {
+  try {
+    const open = await isLaundryOpen();
+    const now = new Date();
+    const dayOfWeek = now.getDay();
+
+    const hours = await prisma.laundryHours.findUnique({
+      where: { dayOfWeek },
+    });
+
+    res.json({
+      isOpen: open,
+      hours: hours || null,
+      currentDay: dayOfWeek,
+      serverTime: now.toISOString(),
+    });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to check laundry status' });
+  }
+});
+
+// Update laundry hours (admin only)
+router.put('/laundry-hours', authenticate, async (req: AuthRequest, res) => {
+  try {
+    if (req.userRole !== 'ADMIN') {
+      return res.status(403).json({ error: 'Admin access required' });
+    }
+
+    const { dayOfWeek, openTime, closeTime, isClosed } = req.body;
+
+    if (dayOfWeek < 0 || dayOfWeek > 6) {
+      return res.status(400).json({ error: 'dayOfWeek must be 0-6' });
+    }
+
+    const hours = await prisma.laundryHours.upsert({
+      where: { dayOfWeek },
+      update: { openTime, closeTime, isClosed },
+      create: { dayOfWeek, openTime, closeTime, isClosed },
+    });
+
+    res.json(hours);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update laundry hours' });
+  }
+});
+
+// Accept a pending order (staff only)
+router.patch('/:id/accept', authenticate, async (req: AuthRequest, res) => {
+  try {
+    if (req.userRole !== 'STAFF' && req.userRole !== 'ADMIN') {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+
+    const orderId = req.params.id;
+    const order = await prisma.order.findUnique({
+      where: { id: orderId },
+    });
+
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    if (order.status !== 'PENDING_ACCEPTANCE') {
+      return res.status(400).json({ error: 'Order is not pending acceptance' });
+    }
+
+    const updatedOrder = await prisma.order.update({
+      where: { id: orderId },
+      data: { status: 'RECEIVED' },
+      include: {
+        items: true,
+        user: {
+          select: {
+            phone: true,
+            name: true,
+            sapId: true,
+            rollNo: true,
+            bedNumber: true,
+          },
+        },
+      },
+    });
+
+    // Sync to Firebase
+    syncOrder(updatedOrder).catch(console.error);
+
+    res.json(updatedOrder);
+  } catch (error) {
+    console.error('Accept order error:', error);
+    res.status(500).json({ error: 'Failed to accept order' });
+  }
+});
+
+// Initiate payment - student initiates payment for a READY order
+router.post('/:id/initiate-payment', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const orderId = req.params.id;
+    const userId = req.userId!;
+
+    // Verify the order belongs to this user and is ready for payment
+    const order = await prisma.order.findFirst({
+      where: {
+        id: orderId,
+        userId,
+        status: 'READY',
+        paymentStatus: 'PENDING'
+      },
+      include: { user: true },
+    });
+
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found or not ready for payment' });
+    }
+
+    // Check if user has UPI ID set
+    if (!order.user.upiId) {
+      return res.status(400).json({ error: 'Please set up your UPI ID in your profile first' });
+    }
+
+    // Update payment status to PAYMENT_INITIATED
+    const updatedOrder = await prisma.order.update({
+      where: { id: orderId },
+      data: { paymentStatus: 'PAYMENT_INITIATED' },
+      include: {
+        items: true,
+        user: {
+          select: {
+            phone: true,
+            name: true,
+            upiId: true,
+          },
+        },
+      },
+    });
+
+    // Sync to Firebase
+    syncOrder(updatedOrder).catch(console.error);
+
+    // Fetch merchant UPI from database settings
+    const upiSetting = await prisma.systemSettings.findUnique({
+      where: { key: 'MERCHANT_UPI_ID' },
+    });
+    const nameSetting = await prisma.systemSettings.findUnique({
+      where: { key: 'MERCHANT_NAME' },
+    });
+
+    // Return payment details for the student to complete payment
+    res.json({
+      order: updatedOrder,
+      paymentDetails: {
+        amount: order.totalCost,
+        merchantUpiId: upiSetting?.value || 'smartlaundry@upi',
+        merchantName: nameSetting?.value || 'Smart Laundry',
+        orderId: order.orderId,
+      },
+    });
+  } catch (error) {
+    console.error('Payment initiation error:', error);
+    res.status(500).json({ error: 'Failed to initiate payment' });
+  }
+});
+
+// Confirm payment - student confirms they have made the payment
+router.post('/:id/confirm-payment', authenticate, async (req: AuthRequest, res) => {
+  try {
+    const orderId = req.params.id;
+    const userId = req.userId!;
+    const { transactionId } = req.body;
+
+    // Verify the order belongs to this user and payment was initiated
+    const order = await prisma.order.findFirst({
+      where: {
+        id: orderId,
+        userId,
+        paymentStatus: 'PAYMENT_INITIATED'
+      },
+    });
+
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found or payment not initiated' });
+    }
+
+    // Update payment status to PAYMENT_CONFIRMED (staff will verify and mark as ONLINE_PAID)
+    const updatedOrder = await prisma.order.update({
+      where: { id: orderId },
+      data: {
+        paymentStatus: 'PAYMENT_CONFIRMED',
+        // Store transaction ID in qrCodeData field for now (repurposing the field)
+        qrCodeData: transactionId || null,
+      },
+      include: {
+        items: true,
+        user: {
+          select: {
+            phone: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    // Sync to Firebase
+    syncOrder(updatedOrder).catch(console.error);
+
+    res.json({
+      message: 'Payment confirmation received. Staff will verify and complete your order.',
+      order: updatedOrder,
+    });
+  } catch (error) {
+    console.error('Payment confirmation error:', error);
+    res.status(500).json({ error: 'Failed to confirm payment' });
   }
 });
 

@@ -2,10 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Search, LogOut, RefreshCw, User } from 'lucide-react';
+import { Plus, Search, LogOut, RefreshCw, User, CreditCard } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { QRCodeSVG } from 'qrcode.react';
-import { subscribeToUserOrders } from '@/lib/firebase';
+import { subscribeToUserOrders, subscribeToPricing } from '@/lib/firebase';
 
 type OrderItem = {
   id: string;
@@ -18,8 +17,8 @@ type OrderItem = {
 type Order = {
   id: string;
   orderId: string;
-  status: 'RECEIVED' | 'WASHING' | 'IRONING' | 'READY' | 'COLLECTED';
-  paymentStatus: 'PENDING' | 'QR_GENERATED' | 'CASH_PAID' | 'ONLINE_PAID' | 'COMPLETED';
+  status: 'PENDING_ACCEPTANCE' | 'RECEIVED' | 'WASHING' | 'IRONING' | 'READY' | 'COLLECTED';
+  paymentStatus: 'PENDING' | 'PAYMENT_INITIATED' | 'PAYMENT_CONFIRMED' | 'CASH_PAID' | 'ONLINE_PAID' | 'COMPLETED';
   paymentMethod?: 'CASH' | 'ONLINE';
   totalCost: number;
   qrCodeData?: string;
@@ -35,6 +34,7 @@ type UserProfile = {
   rollNo?: string;
   bedNumber?: string;
   name?: string;
+  upiId?: string;
 };
 
 export default function StudentDashboard() {
@@ -49,6 +49,13 @@ export default function StudentDashboard() {
   const [userId, setUserId] = useState<string | null>(null);
 
   useEffect(() => {
+    // Check authentication first
+    const token = localStorage.getItem('token');
+    if (!token) {
+      router.push('/login');
+      return;
+    }
+
     fetchProfile();
     fetchOrders(false); // Don't show toast on initial load
   }, []);
@@ -164,8 +171,67 @@ export default function StudentDashboard() {
     router.push('/login');
   };
 
+  const handleInitiatePayment = async (order: Order) => {
+    if (!profile?.upiId) {
+      toast.error('Please set up your UPI ID in your profile first');
+      setShowProfileSetup(true);
+      return;
+    }
+
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders/${order.id}/initiate-payment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        toast.success('Payment initiated! Complete in your UPI app.');
+        // Refresh orders to show updated status
+        fetchOrders(false);
+        // Open UPI payment link if on mobile
+        const upiLink = `upi://pay?pa=${data.paymentDetails.merchantUpiId}&pn=${encodeURIComponent(data.paymentDetails.merchantName)}&am=${data.paymentDetails.amount}&cu=INR&tn=${encodeURIComponent(`Payment for Order ${order.orderId}`)}`;
+        window.open(upiLink, '_blank');
+      } else {
+        const error = await response.json();
+        toast.error(error.error || 'Failed to initiate payment');
+      }
+    } catch (error) {
+      toast.error('Network error. Please try again.');
+    }
+  };
+
+  const handleConfirmPayment = async (order: Order) => {
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders/${order.id}/confirm-payment`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ transactionId: null }), // Can add transaction ID input later
+      });
+
+      if (response.ok) {
+        toast.success('Payment confirmation received! Staff will verify shortly.');
+        fetchOrders(false);
+      } else {
+        const error = await response.json();
+        toast.error(error.error || 'Failed to confirm payment');
+      }
+    } catch (error) {
+      toast.error('Network error. Please try again.');
+    }
+  };
+
   const getStatusColor = (status: string) => {
     const colors = {
+      PENDING_ACCEPTANCE: 'bg-orange-100 text-orange-800',
       RECEIVED: 'bg-yellow-100 text-yellow-800',
       WASHING: 'bg-blue-100 text-blue-800',
       IRONING: 'bg-purple-100 text-purple-800',
@@ -182,8 +248,11 @@ export default function StudentDashboard() {
     if (paymentMethod === 'ONLINE' || paymentStatus === 'ONLINE_PAID') {
       return <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs rounded-full">Online Paid</span>;
     }
-    if (paymentStatus === 'QR_GENERATED') {
-      return <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-xs rounded-full">Payment Pending</span>;
+    if (paymentStatus === 'PAYMENT_CONFIRMED') {
+      return <span className="px-2 py-1 bg-yellow-100 text-yellow-800 text-xs rounded-full">Awaiting Verification</span>;
+    }
+    if (paymentStatus === 'PAYMENT_INITIATED') {
+      return <span className="px-2 py-1 bg-orange-100 text-orange-800 text-xs rounded-full">Payment In Progress</span>;
     }
     return <span className="px-2 py-1 bg-gray-100 text-gray-800 text-xs rounded-full">Pending</span>;
   };
@@ -330,16 +399,43 @@ export default function StudentDashboard() {
                   </div>
                 </div>
 
-                {/* Show QR Code if order is ready and payment pending */}
-                {order.status === 'READY' && order.qrCodeData && order.paymentStatus === 'QR_GENERATED' && (
+                {/* Show Pay Now button if order is ready and payment pending */}
+                {order.status === 'READY' && order.paymentStatus === 'PENDING' && (
                   <div className="mt-4 pt-4 border-t">
-                    <p className="text-sm font-medium text-gray-700 mb-3 text-center">Scan to Pay ₹{order.totalCost}</p>
-                    <div className="flex justify-center bg-white p-4 rounded-lg">
-                      <QRCodeSVG value={order.qrCodeData} size={200} />
-                    </div>
-                    <p className="text-xs text-gray-500 text-center mt-2">
-                      Scan with any UPI app (Google Pay, PhonePe, Paytm, etc.)
-                    </p>
+                    <button
+                      onClick={() => handleInitiatePayment(order)}
+                      className="w-full bg-green-600 text-white py-3 px-4 rounded-lg hover:bg-green-700 flex items-center justify-center space-x-2 font-medium"
+                    >
+                      <CreditCard className="h-5 w-5" />
+                      <span>Pay ₹{order.totalCost} Now</span>
+                    </button>
+                    {!profile?.upiId && (
+                      <p className="text-xs text-orange-600 text-center mt-2">
+                        Please set up your UPI ID in your profile to enable payment
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* Show payment in progress status */}
+                {order.status === 'READY' && order.paymentStatus === 'PAYMENT_INITIATED' && (
+                  <div className="mt-4 pt-4 border-t bg-orange-50 p-4 rounded-lg">
+                    <p className="text-sm font-medium text-orange-800 text-center">Payment in progress...</p>
+                    <p className="text-xs text-orange-600 text-center mt-1">Complete payment in your UPI app</p>
+                    <button
+                      onClick={() => handleConfirmPayment(order)}
+                      className="w-full mt-3 bg-orange-600 text-white py-2 px-4 rounded-lg hover:bg-orange-700 font-medium"
+                    >
+                      I've Completed Payment
+                    </button>
+                  </div>
+                )}
+
+                {/* Show awaiting verification status */}
+                {order.status === 'READY' && order.paymentStatus === 'PAYMENT_CONFIRMED' && (
+                  <div className="mt-4 pt-4 border-t bg-yellow-50 p-4 rounded-lg">
+                    <p className="text-sm font-medium text-yellow-800 text-center">Payment verification pending</p>
+                    <p className="text-xs text-yellow-600 text-center mt-1">Staff will verify and complete your order shortly</p>
                   </div>
                 )}
               </div>
@@ -388,10 +484,55 @@ function ProfileSetupForm({
     rollNo: profile?.rollNo || '',
     bedNumber: profile?.bedNumber || '',
     name: profile?.name || '',
+    upiId: profile?.upiId || '',
   });
+  const [upiValidation, setUpiValidation] = useState<{ isValid: boolean; message: string } | null>(null);
+  const [validatingUpi, setValidatingUpi] = useState(false);
+
+  // UPI format regex for client-side validation
+  const UPI_REGEX = /^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$/;
+
+  const validateUpiId = async (upiId: string) => {
+    if (!upiId) {
+      setUpiValidation(null);
+      return;
+    }
+
+    // Quick client-side check first
+    if (!UPI_REGEX.test(upiId)) {
+      setUpiValidation({ isValid: false, message: 'Invalid format. Expected: name@provider' });
+      return;
+    }
+
+    setValidatingUpi(true);
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/settings/validate-upi`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ upiId }),
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        setUpiValidation({ isValid: result.isValid, message: result.message });
+      }
+    } catch {
+      // If API fails, fall back to client validation
+      setUpiValidation({ isValid: true, message: 'Format valid' });
+    } finally {
+      setValidatingUpi(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Validate UPI before submit if provided
+    if (formData.upiId && !UPI_REGEX.test(formData.upiId)) {
+      toast.error('Please enter a valid UPI ID');
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -421,7 +562,7 @@ function ProfileSetupForm({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl p-8 w-full max-w-md">
+      <div className="bg-white rounded-2xl p-8 w-full max-w-md max-h-[90vh] overflow-y-auto">
         <h2 className="text-2xl font-bold mb-6">Student Profile</h2>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -468,6 +609,47 @@ function ProfileSetupForm({
             />
             <p className="text-xs text-gray-500 mt-1">Enter your room and bed designation (e.g., 107D)</p>
           </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">UPI ID (for payments)</label>
+            <div className="relative">
+              <input
+                type="text"
+                value={formData.upiId}
+                onChange={(e) => {
+                  setFormData({ ...formData, upiId: e.target.value });
+                  setUpiValidation(null);
+                }}
+                onBlur={(e) => validateUpiId(e.target.value)}
+                className={`w-full px-4 py-2 border rounded-lg pr-10 ${upiValidation
+                  ? (upiValidation.isValid ? 'border-green-500' : 'border-red-500')
+                  : 'border-gray-300'
+                  }`}
+                placeholder="e.g., yourname@upi"
+              />
+              {validatingUpi && (
+                <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                  <div className="animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full"></div>
+                </div>
+              )}
+              {!validatingUpi && upiValidation && (
+                <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                  {upiValidation.isValid ? (
+                    <span className="text-green-500 text-lg">✓</span>
+                  ) : (
+                    <span className="text-red-500 text-lg">✗</span>
+                  )}
+                </div>
+              )}
+            </div>
+            {upiValidation && (
+              <p className={`text-xs mt-1 ${upiValidation.isValid ? 'text-green-600' : 'text-red-600'}`}>
+                {upiValidation.message}
+              </p>
+            )}
+            {!upiValidation && (
+              <p className="text-xs text-gray-500 mt-1">Required for making payments. Enter your UPI ID.</p>
+            )}
+          </div>
           <div className="flex space-x-4">
             <button
               type="button"
@@ -494,21 +676,65 @@ function NewOrderForm({ onClose, onSuccess }: { onClose: () => void; onSuccess: 
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     washOnly: 0,
+    ironOnly: 0,
     washIron: 0,
     dryClean: 0,
     isPriority: false,
   });
 
-  const pricing = {
+  // Default pricing, will be updated from API/Firebase
+  const [pricing, setPricing] = useState({
     wash: 8,
+    iron: 7,
     washIron: 15,
     dryClean: 50,
     priority: 20,
-  };
+  });
+
+  // Fetch pricing on mount and subscribe to updates
+  useEffect(() => {
+    // Fetch initial pricing from API
+    const fetchPricing = async () => {
+      try {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders/pricing`);
+        if (response.ok) {
+          const data = await response.json();
+          setPricing({
+            wash: data.wash || 8,
+            iron: data.iron || 7,
+            washIron: data.washIron || 15,
+            dryClean: data.dryCleanSmall || 50,
+            priority: data.priorityExtra || 20,
+          });
+        }
+      } catch (error) {
+        console.error('Failed to fetch pricing:', error);
+      }
+    };
+
+    fetchPricing();
+
+    // Subscribe to Firebase pricing updates
+    const unsubscribe = subscribeToPricing((firebasePricing) => {
+      if (firebasePricing) {
+        setPricing({
+          wash: firebasePricing.wash || 8,
+          iron: firebasePricing.iron || 7,
+          washIron: firebasePricing.washIron || 15,
+          dryClean: firebasePricing.dryCleanSmall || 50,
+          priority: firebasePricing.priorityExtra || 20,
+        });
+        console.log('Pricing updated from Firebase:', firebasePricing);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   const calculateTotal = () => {
     let total = 0;
     total += formData.washOnly * pricing.wash;
+    total += formData.ironOnly * pricing.iron;
     total += formData.washIron * pricing.washIron;
     total += formData.dryClean * pricing.dryClean;
     if (formData.isPriority) total += pricing.priority;
@@ -521,6 +747,9 @@ function NewOrderForm({ onClose, onSuccess }: { onClose: () => void; onSuccess: 
     const items = [];
     if (formData.washOnly > 0) {
       items.push({ serviceType: 'WASH', quantity: formData.washOnly });
+    }
+    if (formData.ironOnly > 0) {
+      items.push({ serviceType: 'IRON', quantity: formData.ironOnly });
     }
     if (formData.washIron > 0) {
       items.push({ serviceType: 'WASH_IRON', quantity: formData.washIron });
@@ -584,6 +813,21 @@ function NewOrderForm({ onClose, onSuccess }: { onClose: () => void; onSuccess: 
               />
               {formData.washOnly > 0 && (
                 <p className="text-sm text-gray-600 mt-2">Subtotal: ₹{formData.washOnly * pricing.wash}</p>
+              )}
+            </div>
+
+            <div className="border-b pb-4">
+              <label className="block text-sm font-medium text-gray-700 mb-3">Just Ironing (₹{pricing.iron}/item)</label>
+              <input
+                type="number"
+                min="0"
+                value={formData.ironOnly}
+                onChange={(e) => setFormData({ ...formData, ironOnly: parseInt(e.target.value) || 0 })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg"
+                placeholder="Number of items"
+              />
+              {formData.ironOnly > 0 && (
+                <p className="text-sm text-gray-600 mt-2">Subtotal: ₹{formData.ironOnly * pricing.iron}</p>
               )}
             </div>
 

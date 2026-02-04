@@ -13,19 +13,39 @@ router.get('/analytics', authenticate, async (req: AuthRequest, res) => {
     const orders = await prisma.order.findMany({
       include: { items: true },
     });
-    const totalRevenue = orders
-      .filter(o => o.status === 'COLLECTED')
+
+    // Total revenue from collected orders
+    const collectedOrders = orders.filter(o => o.status === 'COLLECTED');
+    const totalRevenue = collectedOrders.reduce((sum, o) => sum + o.totalCost, 0);
+
+    // Payment method breakdown
+    const onlineRevenue = collectedOrders
+      .filter(o => o.paymentStatus === 'ONLINE_PAID')
+      .reduce((sum, o) => sum + o.totalCost, 0);
+    const cashRevenue = collectedOrders
+      .filter(o => o.paymentStatus === 'CASH_PAID')
       .reduce((sum, o) => sum + o.totalCost, 0);
 
+    // Daily orders and revenue for last 7 days
     const dailyOrders = [];
+    const dailyRevenue = [];
     for (let i = 6; i >= 0; i--) {
       const date = new Date();
       date.setDate(date.getDate() - i);
       const dateStr = date.toISOString().split('T')[0];
-      const count = orders.filter(o =>
+
+      const dayOrders = orders.filter(o =>
         o.createdAt.toISOString().split('T')[0] === dateStr
-      ).length;
-      dailyOrders.push({ date: dateStr, count });
+      );
+      const dayCollected = dayOrders.filter(o => o.status === 'COLLECTED');
+
+      dailyOrders.push({ date: dateStr, count: dayOrders.length });
+      dailyRevenue.push({
+        date: dateStr,
+        total: dayCollected.reduce((sum, o) => sum + o.totalCost, 0),
+        online: dayCollected.filter(o => o.paymentStatus === 'ONLINE_PAID').reduce((sum, o) => sum + o.totalCost, 0),
+        cash: dayCollected.filter(o => o.paymentStatus === 'CASH_PAID').reduce((sum, o) => sum + o.totalCost, 0),
+      });
     }
 
     // Count services from order items
@@ -40,7 +60,10 @@ router.get('/analytics', authenticate, async (req: AuthRequest, res) => {
 
     res.json({
       totalRevenue,
+      onlineRevenue,
+      cashRevenue,
       dailyOrders,
+      dailyRevenue,
       serviceBreakdown,
     });
   } catch (error) {

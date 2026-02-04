@@ -79,4 +79,22 @@ export function subscribeToAllOrders(
     return () => off(ordersRef, 'value', handleValue);
 }
 
+// Helper to subscribe to pricing updates
+export function subscribeToPricing(
+    callback: (pricing: any) => void
+): () => void {
+    const pricingRef = ref(database, 'pricing');
+
+    const handleValue = (snapshot: DataSnapshot) => {
+        const data = snapshot.val();
+        if (data) {
+            callback(data);
+        }
+    };
+
+    onValue(pricingRef, handleValue);
+
+    return () => off(pricingRef, 'value', handleValue);
+}
+
 export default app;

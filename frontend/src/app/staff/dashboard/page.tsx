@@ -2,9 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { LogOut, RefreshCw, Receipt } from 'lucide-react';
+import { LogOut, RefreshCw, Receipt, Search, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { QRCodeSVG } from 'qrcode.react';
 import { subscribeToAllOrders } from '@/lib/firebase';
 
 type OrderItem = {
@@ -18,8 +17,8 @@ type OrderItem = {
 type Order = {
   id: string;
   orderId: string;
-  status: 'RECEIVED' | 'WASHING' | 'IRONING' | 'READY' | 'COLLECTED';
-  paymentStatus: 'PENDING' | 'QR_GENERATED' | 'CASH_PAID' | 'ONLINE_PAID' | 'COMPLETED';
+  status: 'PENDING_ACCEPTANCE' | 'RECEIVED' | 'WASHING' | 'IRONING' | 'READY' | 'COLLECTED';
+  paymentStatus: 'PENDING' | 'PAYMENT_INITIATED' | 'PAYMENT_CONFIRMED' | 'CASH_PAID' | 'ONLINE_PAID' | 'COMPLETED';
   paymentMethod?: 'CASH' | 'ONLINE';
   totalCost: number;
   qrCodeData?: string;
@@ -38,13 +37,83 @@ type Order = {
 export default function StaffDashboard() {
   const router = useRouter();
   const [orders, setOrders] = useState<Order[]>([]);
-  const [filter, setFilter] = useState<'all' | 'priority' | 'pending_payment'>('all');
+  const [filter, setFilter] = useState<'all' | 'priority' | 'pending_payment' | 'pending'>('all');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [merchantUpi, setMerchantUpi] = useState<{ upiId: string; name: string } | null>(null);
 
   useEffect(() => {
+    // Check authentication first
+    const token = localStorage.getItem('staffToken');
+    if (!token) {
+      router.push('/staff/login');
+      return;
+    }
+
     fetchOrders(false);
+    fetchMerchantUpi();
   }, []);
+
+  const fetchMerchantUpi = async () => {
+    try {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/settings/merchant-upi`);
+      if (response.ok) {
+        const data = await response.json();
+        setMerchantUpi({ upiId: data.merchantUpiId, name: data.merchantName });
+      }
+    } catch (error) {
+      console.error('Failed to fetch merchant UPI:', error);
+    }
+  };
+
+  // Helper to determine if order needs ironing based on service types
+  const orderNeedsIroning = (order: Order) => {
+    return order.items.some(item =>
+      item.serviceType === 'IRON' || item.serviceType === 'WASH_IRON'
+    );
+  };
+
+  // Helper to determine if order needs washing based on service types
+  const orderNeedsWashing = (order: Order) => {
+    return order.items.some(item =>
+      item.serviceType === 'WASH' || item.serviceType === 'WASH_IRON'
+    );
+  };
+
+  // Date helper functions
+  const getTodayString = () => new Date().toISOString().split('T')[0];
+
+  const formatDateDisplay = (dateString: string) => {
+    const date = new Date(dateString);
+    const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return {
+      dayName: days[date.getDay()],
+      date: date.getDate(),
+      month: months[date.getMonth()],
+      year: date.getFullYear(),
+      isToday: dateString === getTodayString(),
+    };
+  };
+
+  const navigateDate = (direction: 'prev' | 'next') => {
+    const currentDate = selectedDate || getTodayString();
+    const date = new Date(currentDate);
+    date.setDate(date.getDate() + (direction === 'next' ? 1 : -1));
+    setSelectedDate(date.toISOString().split('T')[0]);
+  };
+
+  const goToToday = () => {
+    setSelectedDate(getTodayString());
+  };
+
+  // Get today's orders count for the badge
+  const todaysOrders = orders.filter(order => {
+    const orderDate = new Date(order.createdAt).toISOString().split('T')[0];
+    return orderDate === getTodayString();
+  });
 
   // Subscribe to Firebase real-time updates
   useEffect(() => {
@@ -157,6 +226,28 @@ export default function StaffDashboard() {
     }
   };
 
+  const acceptOrder = async (orderId: string) => {
+    try {
+      const token = localStorage.getItem('staffToken');
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders/${orderId}/accept`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (response.ok) {
+        toast.success('Order accepted');
+        fetchOrders();
+      } else {
+        toast.error('Failed to accept order');
+      }
+    } catch (error) {
+      toast.error('Network error');
+    }
+  };
+
   const updatePaymentStatus = async (orderId: string, paymentMethod: 'CASH' | 'ONLINE') => {
     try {
       const token = localStorage.getItem('staffToken');
@@ -182,6 +273,7 @@ export default function StaffDashboard() {
 
   const getStatusColor = (status: string) => {
     const colors = {
+      PENDING_ACCEPTANCE: 'bg-orange-100 text-orange-800',
       RECEIVED: 'bg-yellow-100 text-yellow-800',
       WASHING: 'bg-blue-100 text-blue-800',
       IRONING: 'bg-purple-100 text-purple-800',
@@ -191,9 +283,30 @@ export default function StaffDashboard() {
     return colors[status as keyof typeof colors] || 'bg-gray-100 text-gray-800';
   };
 
+  // Filter orders by search query, date, and status filter
   const filteredOrders = orders.filter((order) => {
-    if (filter === 'priority') return order.isPriority;
-    if (filter === 'pending_payment') return order.status === 'READY' && order.paymentStatus !== 'CASH_PAID' && order.paymentStatus !== 'ONLINE_PAID';
+    // Status filter
+    if (filter === 'priority' && !order.isPriority) return false;
+    if (filter === 'pending_payment' && !(order.status === 'READY' && order.paymentStatus !== 'CASH_PAID' && order.paymentStatus !== 'ONLINE_PAID')) return false;
+    if (filter === 'pending' && order.status !== 'PENDING_ACCEPTANCE') return false;
+
+    // Search filter
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase();
+      const matchesOrderId = order.orderId.toLowerCase().includes(query);
+      const matchesName = order.user.name?.toLowerCase().includes(query) || false;
+      const matchesPhone = order.user.phone.toLowerCase().includes(query);
+      const matchesRoom = order.user.bedNumber?.toLowerCase().includes(query) || false;
+      const matchesSapId = order.user.sapId?.toLowerCase().includes(query) || false;
+      if (!matchesOrderId && !matchesName && !matchesPhone && !matchesRoom && !matchesSapId) return false;
+    }
+
+    // Date filter
+    if (selectedDate) {
+      const orderDate = new Date(order.createdAt).toISOString().split('T')[0];
+      if (orderDate !== selectedDate) return false;
+    }
+
     return true;
   });
 
@@ -222,6 +335,20 @@ export default function StaffDashboard() {
       </nav>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* Merchant UPI Info Card */}
+        {merchantUpi && (
+          <div className="mb-6 bg-gradient-to-r from-green-50 to-blue-50 border border-green-200 rounded-xl p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-600">Payment receiving UPI</p>
+                <p className="text-lg font-bold text-green-700">{merchantUpi.upiId}</p>
+                <p className="text-xs text-gray-500">{merchantUpi.name}</p>
+              </div>
+              <div className="text-3xl">💳</div>
+            </div>
+          </div>
+        )}
+
         <div className="mb-6 flex space-x-4">
           <button
             onClick={() => setFilter('all')}
@@ -244,6 +371,145 @@ export default function StaffDashboard() {
           >
             Pending Payment
           </button>
+          <button
+            onClick={() => setFilter('pending')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium ${filter === 'pending' ? 'bg-orange-600 text-white' : 'bg-white text-gray-700 border hover:bg-gray-50'
+              }`}
+          >
+            Pending Acceptance
+          </button>
+        </div>
+
+        {/* Today's Orders Summary */}
+        <div className="mb-6 bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-xl p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-4">
+              <div className="bg-blue-100 p-3 rounded-full">
+                <Receipt className="h-6 w-6 text-blue-600" />
+              </div>
+              <div>
+                <p className="text-sm text-gray-600">Today&apos;s Orders</p>
+                <p className="text-2xl font-bold text-blue-700">{todaysOrders.length}</p>
+              </div>
+            </div>
+            <button
+              onClick={goToToday}
+              className={`px-4 py-2 rounded-lg font-medium transition-all ${selectedDate === getTodayString() || !selectedDate
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-white text-blue-600 border border-blue-300 hover:bg-blue-50'
+                }`}
+            >
+              View Today
+            </button>
+          </div>
+        </div>
+
+        {/* Date Navigation */}
+        <div className="mb-6 bg-white rounded-xl shadow-sm border p-4">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            {/* Date Navigator */}
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={() => navigateDate('prev')}
+                className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors"
+              >
+                <ChevronLeft className="h-5 w-5 text-gray-600" />
+              </button>
+
+              <div className="flex items-center space-x-3 px-4 py-2 bg-gray-50 rounded-lg min-w-[200px] justify-center">
+                {selectedDate ? (
+                  <>
+                    <div className="text-center">
+                      <p className="text-lg font-bold text-gray-800">
+                        {formatDateDisplay(selectedDate).dayName}
+                      </p>
+                      <p className="text-sm text-gray-500">
+                        {formatDateDisplay(selectedDate).date} {formatDateDisplay(selectedDate).month} {formatDateDisplay(selectedDate).year}
+                      </p>
+                    </div>
+                    {formatDateDisplay(selectedDate).isToday && (
+                      <span className="bg-green-100 text-green-700 text-xs px-2 py-1 rounded-full font-medium">
+                        Today
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-gray-500">All Dates</p>
+                )}
+              </div>
+
+              <button
+                onClick={() => navigateDate('next')}
+                className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 transition-colors"
+              >
+                <ChevronRight className="h-5 w-5 text-gray-600" />
+              </button>
+
+              <div className="flex items-center space-x-2 ml-2">
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm"
+                />
+                {selectedDate && (
+                  <button
+                    onClick={() => setSelectedDate('')}
+                    className="text-sm text-gray-500 hover:text-gray-700 underline"
+                  >
+                    Show All
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Quick Day Buttons */}
+            <div className="flex items-center space-x-2 overflow-x-auto pb-2 lg:pb-0">
+              {[-3, -2, -1, 0, 1, 2, 3].map(offset => {
+                const date = new Date();
+                date.setDate(date.getDate() + offset);
+                const dateStr = date.toISOString().split('T')[0];
+                const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                const isSelected = selectedDate === dateStr;
+                const isToday = offset === 0;
+
+                return (
+                  <button
+                    key={offset}
+                    onClick={() => setSelectedDate(dateStr)}
+                    className={`flex flex-col items-center px-3 py-2 rounded-lg text-xs font-medium transition-all min-w-[50px] ${isSelected
+                        ? 'bg-blue-600 text-white shadow-md'
+                        : isToday
+                          ? 'bg-blue-100 text-blue-700 border-2 border-blue-300'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                  >
+                    <span className="font-semibold">{dayNames[date.getDay()]}</span>
+                    <span className={`text-lg ${isSelected ? 'text-white' : 'text-gray-800'}`}>
+                      {date.getDate()}
+                    </span>
+                    {isToday && !isSelected && (
+                      <span className="text-[10px] text-blue-600">Today</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Search Bar */}
+        <div className="mb-6">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search by Order ID, Name, Phone, Room, SAP ID..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent shadow-sm"
+            />
+          </div>
         </div>
 
         {loading ? (
@@ -327,24 +593,37 @@ export default function StaffDashboard() {
                     <p className="font-medium">
                       {order.paymentStatus === 'CASH_PAID' && '✓ Cash Received'}
                       {order.paymentStatus === 'ONLINE_PAID' && '✓ Online Payment'}
-                      {order.paymentStatus === 'QR_GENERATED' && 'Awaiting Payment'}
-                      {order.paymentStatus === 'PENDING' && 'Not Generated'}
+                      {order.paymentStatus === 'PAYMENT_CONFIRMED' && '⏳ Awaiting Verification'}
+                      {order.paymentStatus === 'PAYMENT_INITIATED' && '💳 Payment In Progress'}
+                      {order.paymentStatus === 'PENDING' && 'Not Started'}
                     </p>
                   </div>
                 </div>
 
-                {order.status === 'READY' && order.qrCodeData && order.paymentStatus === 'QR_GENERATED' && (
+                {order.status === 'READY' && order.paymentStatus === 'PAYMENT_CONFIRMED' && (
                   <div className="mb-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-                    <p className="text-sm font-medium text-center mb-3">Payment QR Code (₹{order.totalCost})</p>
-                    <div className="flex justify-center">
-                      <QRCodeSVG value={order.qrCodeData} size={150} />
-                    </div>
-                    <p className="text-xs text-gray-600 text-center mt-2">Show to student for scanning</p>
+                    <p className="text-sm font-medium text-center mb-2">⏳ Payment Verification Pending</p>
+                    <p className="text-xs text-gray-600 text-center">Student has confirmed payment. Please verify and mark as paid.</p>
+                  </div>
+                )}
+
+                {order.status === 'READY' && order.paymentStatus === 'PAYMENT_INITIATED' && (
+                  <div className="mb-4 p-4 bg-orange-50 border border-orange-200 rounded-lg">
+                    <p className="text-sm font-medium text-center mb-2">💳 Payment In Progress</p>
+                    <p className="text-xs text-gray-600 text-center">Student is completing payment via UPI.</p>
                   </div>
                 )}
 
                 <div className="flex space-x-2">
-                  {order.status === 'RECEIVED' && (
+                  {order.status === 'PENDING_ACCEPTANCE' && (
+                    <button
+                      onClick={() => acceptOrder(order.id)}
+                      className="flex-1 bg-orange-600 text-white px-4 py-2 rounded-lg hover:bg-orange-700"
+                    >
+                      Accept Order
+                    </button>
+                  )}
+                  {order.status === 'RECEIVED' && orderNeedsWashing(order) && (
                     <button
                       onClick={() => updateOrderStatus(order.id, 'WASHING')}
                       className="flex-1 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700"
@@ -352,7 +631,7 @@ export default function StaffDashboard() {
                       Start Washing
                     </button>
                   )}
-                  {order.status === 'WASHING' && (
+                  {order.status === 'RECEIVED' && !orderNeedsWashing(order) && orderNeedsIroning(order) && (
                     <button
                       onClick={() => updateOrderStatus(order.id, 'IRONING')}
                       className="flex-1 bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700"
@@ -360,7 +639,15 @@ export default function StaffDashboard() {
                       Start Ironing
                     </button>
                   )}
-                  {order.status === 'IRONING' && (
+                  {order.status === 'WASHING' && orderNeedsIroning(order) && (
+                    <button
+                      onClick={() => updateOrderStatus(order.id, 'IRONING')}
+                      className="flex-1 bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700"
+                    >
+                      Start Ironing
+                    </button>
+                  )}
+                  {order.status === 'WASHING' && !orderNeedsIroning(order) && (
                     <button
                       onClick={() => updateOrderStatus(order.id, 'READY')}
                       className="flex-1 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700"
@@ -368,17 +655,17 @@ export default function StaffDashboard() {
                       Mark Ready (Generate QR)
                     </button>
                   )}
+                  {order.status === 'IRONING' && (
+                    <button
+                      onClick={() => updateOrderStatus(order.id, 'READY')}
+                      className="flex-1 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700"
+                    >
+                      Mark Ready
+                    </button>
+                  )}
 
-                  {order.status === 'READY' && (order.paymentStatus === 'QR_GENERATED' || order.paymentStatus === 'PENDING') && (
+                  {order.status === 'READY' && (order.paymentStatus === 'PAYMENT_CONFIRMED' || order.paymentStatus === 'PAYMENT_INITIATED' || order.paymentStatus === 'PENDING') && (
                     <>
-                      {order.paymentStatus === 'PENDING' && (
-                        <button
-                          onClick={() => updateOrderStatus(order.id, 'READY')}
-                          className="flex-1 bg-yellow-600 text-white px-4 py-2 rounded-lg hover:bg-yellow-700"
-                        >
-                          Generate Payment QR
-                        </button>
-                      )}
                       <button
                         onClick={() => updatePaymentStatus(order.id, 'CASH')}
                         className="flex-1 bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700"
@@ -412,8 +699,9 @@ export default function StaffDashboard() {
               </div>
             ))}
           </div>
-        )}
-      </main>
-    </div>
+        )
+        }
+      </main >
+    </div >
   );
 }

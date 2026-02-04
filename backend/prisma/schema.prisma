@@ -17,6 +17,7 @@ model User {
   rollNo    String?  @unique
   bedNumber String?
   name      String?
+  upiId     String?  // For direct payment collection
   role      UserRole @default(STUDENT)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -111,6 +112,7 @@ enum ServiceType {
 }
 
 enum OrderStatus {
+  PENDING_ACCEPTANCE
   RECEIVED
   WASHING
   IRONING
@@ -120,7 +122,8 @@ enum OrderStatus {
 
 enum PaymentStatus {
   PENDING
-  QR_GENERATED
+  PAYMENT_INITIATED
+  PAYMENT_CONFIRMED
   CASH_PAID
   ONLINE_PAID
   COMPLETED
@@ -142,4 +145,22 @@ model OrderItem {
   createdAt   DateTime    @default(now())
 
   @@index([orderId])
+}
+
+model LaundryHours {
+  id          String   @id @default(uuid())
+  dayOfWeek   Int      // 0 = Sunday, 6 = Saturday
+  openTime    String   // "08:00" format
+  closeTime   String   // "20:00" format
+  isClosed    Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+
+  @@unique([dayOfWeek])
+}
+
+model SystemSettings {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String
+  updatedAt DateTime @updatedAt
 }

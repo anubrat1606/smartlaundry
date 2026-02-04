@@ -7,6 +7,7 @@ import orderRoutes from './routes/orders';
 import adminRoutes from './routes/admin';
 import staffRoutes from './routes/staff';
 import profileRoutes from './routes/profile';
+import settingsRoutes from './routes/settings';
 
 dotenv.config();
 
@@ -38,6 +39,7 @@ app.use('/api/profile', profileRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/staff', staffRoutes);
+app.use('/api/settings', settingsRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', message: 'Smart Laundry API is running' });

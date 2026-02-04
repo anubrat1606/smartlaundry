@@ -9,6 +9,7 @@ const updateProfileSchema = z.object({
     rollNo: z.string().optional(),
     name: z.string().optional(),
     bedNumber: z.string().optional(),
+    upiId: z.string().optional(),
 });
 
 // Get current user profile
@@ -24,6 +25,7 @@ router.get('/', authenticate, async (req: AuthRequest, res) => {
                 rollNo: true,
                 bedNumber: true,
                 name: true,
+                upiId: true,
                 role: true,
                 createdAt: true,
             },
@@ -55,6 +57,7 @@ router.patch('/', authenticate, async (req: AuthRequest, res) => {
                 rollNo: true,
                 bedNumber: true,
                 name: true,
+                upiId: true,
                 role: true,
             },
         });
