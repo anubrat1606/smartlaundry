@@ -1,5 +1,8 @@
 'use client';
 
+// This page uses localStorage and must be client-side rendered
+export const dynamic = 'force-dynamic';
+
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Search, LogOut, RefreshCw, User, CreditCard } from 'lucide-react';

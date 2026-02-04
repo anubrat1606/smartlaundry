@@ -1,10 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  output: 'export',
-  trailingSlash: true,
   reactStrictMode: true,
   images: {
     unoptimized: true,
+  },
+  // Skip static generation for pages with client-side only features
+  experimental: {
+    missingSuspenseWithCSRBailout: false,
   },
 };
 

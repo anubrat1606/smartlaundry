@@ -1,5 +1,8 @@
 'use client';
 
+// This page uses localStorage and must be client-side rendered
+export const dynamic = 'force-dynamic';
+
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { LogOut, RefreshCw, Receipt, Search, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -395,8 +398,8 @@ export default function StaffDashboard() {
             <button
               onClick={goToToday}
               className={`px-4 py-2 rounded-lg font-medium transition-all ${selectedDate === getTodayString() || !selectedDate
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-white text-blue-600 border border-blue-300 hover:bg-blue-50'
+                ? 'bg-blue-600 text-white'
+                : 'bg-white text-blue-600 border border-blue-300 hover:bg-blue-50'
                 }`}
             >
               View Today
@@ -478,10 +481,10 @@ export default function StaffDashboard() {
                     key={offset}
                     onClick={() => setSelectedDate(dateStr)}
                     className={`flex flex-col items-center px-3 py-2 rounded-lg text-xs font-medium transition-all min-w-[50px] ${isSelected
-                        ? 'bg-blue-600 text-white shadow-md'
-                        : isToday
-                          ? 'bg-blue-100 text-blue-700 border-2 border-blue-300'
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      ? 'bg-blue-600 text-white shadow-md'
+                      : isToday
+                        ? 'bg-blue-100 text-blue-700 border-2 border-blue-300'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                       }`}
                   >
                     <span className="font-semibold">{dayNames[date.getDay()]}</span>
