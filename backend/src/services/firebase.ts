@@ -8,24 +8,38 @@ let firebaseInitialized = false;
 function initializeFirebase() {
     if (firebaseInitialized) return;
 
-    const serviceAccountPath = path.join(__dirname, '../../serviceAccountKey.json');
-
-    // Check if service account file exists
-    if (!fs.existsSync(serviceAccountPath)) {
-        console.warn('Firebase: serviceAccountKey.json not found. Firebase sync disabled.');
-        return;
-    }
-
     try {
+        // First, try to use environment variable (for production)
+        if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+            const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+
+            admin.initializeApp({
+                credential: admin.credential.cert(serviceAccount),
+                databaseURL: process.env.FIREBASE_DATABASE_URL || `https://${serviceAccount.project_id}-default-rtdb.firebasedatabase.app`,
+            });
+
+            firebaseInitialized = true;
+            console.log('Firebase Admin SDK initialized from environment variable');
+            return;
+        }
+
+        // Fallback to file (for local development)
+        const serviceAccountPath = path.join(__dirname, '../../serviceAccountKey.json');
+
+        if (!fs.existsSync(serviceAccountPath)) {
+            console.warn('Firebase: No credentials found (neither env var nor file). Firebase sync disabled.');
+            return;
+        }
+
         const serviceAccount = JSON.parse(fs.readFileSync(serviceAccountPath, 'utf8'));
 
         admin.initializeApp({
             credential: admin.credential.cert(serviceAccount),
-            databaseURL: process.env.FIREBASE_DATABASE_URL || `https://${serviceAccount.project_id}-default-rtdb.firebaseio.com`,
+            databaseURL: process.env.FIREBASE_DATABASE_URL || `https://${serviceAccount.project_id}-default-rtdb.firebasedatabase.app`,
         });
 
         firebaseInitialized = true;
-        console.log('Firebase Admin SDK initialized successfully');
+        console.log('Firebase Admin SDK initialized from file');
     } catch (error) {
         console.error('Firebase initialization error:', error);
     }
