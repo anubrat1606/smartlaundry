@@ -11,15 +11,25 @@ function initializeFirebase() {
     try {
         // First, try to use environment variable (for production)
         if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+            console.log('Firebase: Found FIREBASE_SERVICE_ACCOUNT env var, parsing...');
             const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+
+            // Always use explicit FIREBASE_DATABASE_URL from env
+            const databaseURL = process.env.FIREBASE_DATABASE_URL;
+            if (!databaseURL) {
+                console.error('Firebase: FIREBASE_DATABASE_URL not set!');
+                return;
+            }
+
+            console.log('Firebase: Initializing with databaseURL:', databaseURL);
 
             admin.initializeApp({
                 credential: admin.credential.cert(serviceAccount),
-                databaseURL: process.env.FIREBASE_DATABASE_URL || `https://${serviceAccount.project_id}-default-rtdb.firebasedatabase.app`,
+                databaseURL: databaseURL,
             });
 
             firebaseInitialized = true;
-            console.log('Firebase Admin SDK initialized from environment variable');
+            console.log('Firebase Admin SDK initialized successfully from environment variable');
             return;
         }
 
@@ -32,10 +42,11 @@ function initializeFirebase() {
         }
 
         const serviceAccount = JSON.parse(fs.readFileSync(serviceAccountPath, 'utf8'));
+        const databaseURL = process.env.FIREBASE_DATABASE_URL || `https://${serviceAccount.project_id}-default-rtdb.asia-southeast1.firebasedatabase.app`;
 
         admin.initializeApp({
             credential: admin.credential.cert(serviceAccount),
-            databaseURL: process.env.FIREBASE_DATABASE_URL || `https://${serviceAccount.project_id}-default-rtdb.firebasedatabase.app`,
+            databaseURL: databaseURL,
         });
 
         firebaseInitialized = true;
