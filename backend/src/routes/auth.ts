@@ -156,4 +156,49 @@ router.post('/staff/login', async (req, res) => {
   }
 });
 
+// Student login endpoint - SAP ID + password
+router.post('/student/login', async (req, res) => {
+  try {
+    const { sapId, password } = req.body;
+
+    if (!sapId || !password) {
+      return res.status(400).json({ error: 'SAP ID and password are required' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { sapId } });
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid SAP ID or password' });
+    }
+
+    if (!user.password) {
+      return res.status(401).json({ error: 'Password not set. Please contact admin.' });
+    }
+
+    const isValid = await bcrypt.compare(password, user.password);
+    if (!isValid) {
+      return res.status(401).json({ error: 'Invalid SAP ID or password' });
+    }
+
+    const token = generateToken(user.id, user.role);
+
+    // Sync user to Firebase
+    syncUser(user).catch(console.error);
+
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        sapId: user.sapId,
+        name: user.name,
+        phone: user.phone,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    console.error('Student login error:', error);
+    res.status(500).json({ error: 'Login failed' });
+  }
+});
+
 export default router;

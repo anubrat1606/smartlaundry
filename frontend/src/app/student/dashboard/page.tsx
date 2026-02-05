@@ -69,45 +69,70 @@ export default function StudentDashboard() {
 
     let lastOrderCount = 0;
     let lastStatuses = '';
+    let unsubscribe: (() => void) | null = null;
+    let isSubscribed = true;
 
-    try {
-      const unsubscribe = subscribeToUserOrders(userId, (firebaseOrders) => {
-        console.log('Firebase update received:', firebaseOrders.length, 'orders');
+    const setupSubscription = () => {
+      try {
+        unsubscribe = subscribeToUserOrders(userId, (firebaseOrders) => {
+          if (!isSubscribed) return; // Prevent updates after unmount
 
-        // Build a fingerprint of current Firebase state
-        const currentStatuses = firebaseOrders
-          .map(o => `${o.id}:${o.status}:${o.paymentStatus}`)
-          .sort()
-          .join(',');
+          console.log('Firebase update received:', firebaseOrders.length, 'orders');
 
-        // Check if anything changed (new orders or status updates)
-        if (firebaseOrders.length !== lastOrderCount || currentStatuses !== lastStatuses) {
-          console.log('Firebase: Change detected, refreshing orders...');
-          lastOrderCount = firebaseOrders.length;
-          lastStatuses = currentStatuses;
+          // Build a fingerprint of current Firebase state
+          const currentStatuses = firebaseOrders
+            .map(o => `${o.id}:${o.status}:${o.paymentStatus}`)
+            .sort()
+            .join(',');
 
-          // Trigger a silent refresh from the API to get complete order data
-          const token = localStorage.getItem('token');
-          if (token) {
-            fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders/my-orders`, {
-              headers: { Authorization: `Bearer ${token}` },
-            })
-              .then(res => res.ok ? res.json() : null)
-              .then(data => {
-                if (data) {
-                  setOrders(data);
-                  toast.success('Orders updated');
-                }
+          // Check if anything changed (new orders or status updates)
+          if (firebaseOrders.length !== lastOrderCount || currentStatuses !== lastStatuses) {
+            console.log('Firebase: Change detected, refreshing orders...');
+            lastOrderCount = firebaseOrders.length;
+            lastStatuses = currentStatuses;
+
+            // Trigger a silent refresh from the API to get complete order data
+            const token = localStorage.getItem('token');
+            if (token && isSubscribed) {
+              fetch(`${process.env.NEXT_PUBLIC_API_URL}/orders/my-orders`, {
+                headers: { Authorization: `Bearer ${token}` },
               })
-              .catch(err => console.error('Refresh failed:', err));
+                .then(res => {
+                  if (!res.ok) {
+                    // Don't redirect on auth errors from Firebase updates
+                    // Just log and continue - user can manually refresh
+                    console.warn('API returned non-ok status:', res.status);
+                    return null;
+                  }
+                  return res.json();
+                })
+                .then(data => {
+                  if (data && isSubscribed) {
+                    setOrders(data);
+                    toast.success('Orders updated');
+                  }
+                })
+                .catch(err => {
+                  // Silently handle network errors from Firebase-triggered refreshes
+                  console.error('Silent refresh failed:', err);
+                });
+            }
           }
-        }
-      });
+        });
+      } catch (error) {
+        console.error('Firebase subscription error:', error);
+        // Don't crash - Firebase is optional, API still works
+      }
+    };
 
-      return () => unsubscribe();
-    } catch (error) {
-      console.error('Firebase subscription error:', error);
-    }
+    setupSubscription();
+
+    return () => {
+      isSubscribed = false;
+      if (unsubscribe) {
+        unsubscribe();
+      }
+    };
   }, [userId]);
 
   const fetchProfile = async () => {

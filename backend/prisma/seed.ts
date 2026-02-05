@@ -86,13 +86,18 @@ async function main() {
   }
   console.log('Laundry hours created');
 
-  // Create demo student
+  // Create demo student with password for SAP ID login
+  const studentPassword = await bcrypt.hash('student123', 10);
   const student = await prisma.user.upsert({
     where: { phone: '+919876543212' },
-    update: {},
+    update: {
+      password: studentPassword,
+      sapId: '60004230055',
+    },
     create: {
       phone: '+919876543212',
-      sapId: 'SAP001',
+      password: studentPassword,
+      sapId: '60004230055',
       rollNo: 'ROLL001',
       bedNumber: '101A',
       name: 'Rahul Sharma',
